@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-TOD OTP Sender - Termux Version
-Optimized for Android Termux environment
+TOD OTP Sender - Termux Version (Streamlined)
+Optimized for Android Termux environment with batch processing
 """
 
 import requests
@@ -11,109 +11,62 @@ import uuid
 import base64
 import re
 import logging
-from urllib.parse import urlparse, parse_qs, urlencode, urljoin
+from urllib.parse import urlparse, parse_qs
 from typing import Dict, Optional, Tuple
 from datetime import datetime
 import os
 import sys
+import random
 
-# Try to import colorama, fallback if not available
+# Disable all logging
+logging.disable(logging.CRITICAL)
+
+# Import config
+from config import *
+
+# Simple color support
 try:
-    from colorama import init, Fore, Style, Back
+    from colorama import init, Fore, Style
     init(autoreset=True)
 except ImportError:
-    # Fallback for colorama
     class Fore:
-        RED = '\033[91m'
         GREEN = '\033[92m'
+        RED = '\033[91m'
         YELLOW = '\033[93m'
-        BLUE = '\033[94m'
-        MAGENTA = '\033[95m'
         CYAN = '\033[96m'
-        WHITE = '\033[97m'
         RESET = '\033[0m'
     
     class Style:
         BRIGHT = ''
         RESET_ALL = '\033[0m'
-    
-    class Back:
-        pass
-    
-    def init(autoreset=True):
-        pass
 
-# Import config
-from config import *
+# Random name generator
+FIRST_NAMES = [
+    "Ahmed", "Mohammed", "Ali", "Hassan", "Hussein", "Omar", "Osman", "Yusuf",
+    "Ibrahim", "Ismail", "Adam", "Nasser", "Khalid", "Saeed", "Rashid", "Mansour",
+    "Jamal", "Kamal", "Faisal", "Sultan", "Noor", "Amir", "Zayn", "Rayan",
+    "Salem", "Tariq", "Zayed", "Hamza", "Bilal", "Saif", "Malik", "Shahid"
+]
 
-# Setup logging for Termux
-LOG_FILE = os.path.join(os.path.expanduser('~'), 'tod_debug.log')
+LAST_NAMES = [
+    "Al-Rashid", "Al-Fahd", "Al-Saud", "Al-Mansour", "Al-Otaibi", "Al-Ghamdi",
+    "Al-Dosari", "Al-Shammari", "Al-Harbi", "Al-Mutairi", "Al-Enezi", "Al-Rajhi",
+    "Al-Subaie", "Al-Qahtani", "Al-Zahrani", "Al-Ghamdi", "Al-Omari", "Al-Shehri"
+]
 
-if DEBUG:
-    logging.basicConfig(
-        level=logging.DEBUG,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        handlers=[
-            logging.FileHandler(LOG_FILE),
-            logging.StreamHandler()
-        ]
-    )
-    logger = logging.getLogger(__name__)
-else:
-    logger = logging.getLogger(__name__)
-    logger.setLevel(logging.WARNING)
-
-class ColorPrint:
-    """Helper class for colored printing with Termux support"""
-    
-    @staticmethod
-    def step(msg):
-        print(f"{Fore.CYAN}{Style.BRIGHT}[STEP] {msg}")
-    
-    @staticmethod
-    def success(msg):
-        print(f"{Fore.GREEN}{Style.BRIGHT}[✓] {msg}")
-    
-    @staticmethod
-    def error(msg):
-        print(f"{Fore.RED}{Style.BRIGHT}[✗] {msg}")
-    
-    @staticmethod
-    def info(msg):
-        print(f"{Fore.YELLOW}[i] {msg}")
-    
-    @staticmethod
-    def debug(msg):
-        if DEBUG:
-            print(f"{Fore.MAGENTA}[DEBUG] {msg}")
-    
-    @staticmethod
-    def raw(msg):
-        print(msg)
-    
-    @staticmethod
-    def header(msg):
-        print(f"\n{Fore.BLUE}{Style.BRIGHT}{'='*60}")
-        print(f"{Fore.BLUE}{Style.BRIGHT} {msg}")
-        print(f"{Fore.BLUE}{Style.BRIGHT}{'='*60}\n")
+def generate_random_name():
+    """Generate a random Arabic-style name"""
+    first = random.choice(FIRST_NAMES)
+    last = random.choice(LAST_NAMES)
+    return f"{first} {last}"
 
 class TODOTPSender:
-    def __init__(self, debug: bool = DEBUG):
-        self.debug = debug
+    def __init__(self):
         self.session = self._create_session()
         self.base_url = f"https://my2.tod.tv/{B2C_TENANT}"
         self.tod_base = "https://www.tod.tv"
-        self.captcha_tokens_used = []
-        self.phone = None
         self.tx = None
         self.csrf_token = None
-        
-        ColorPrint.header("🚀 TOD OTP Sender - Termux Edition")
-        if debug:
-            ColorPrint.info(f"Debug mode: ON")
-            ColorPrint.info(f"Log file: {LOG_FILE}")
-            ColorPrint.info(f"Proxy: {PROXY.split('@')[1] if '@' in PROXY else PROXY}")
-            ColorPrint.info(f"User-Agent: {ANDROID_USER_AGENT[:50]}...")
     
     def _create_session(self) -> requests.Session:
         """Create HTTP session with proxy and headers"""
@@ -124,13 +77,11 @@ class TODOTPSender:
         if len(proxy_parts) == 2:
             auth_host = proxy_parts[0]
             host = proxy_parts[1]
-            
             proxy_url = f"http://{auth_host}@{host}"
             session.proxies = {
                 'http': proxy_url,
                 'https': proxy_url
             }
-            ColorPrint.debug(f"Proxy configured: {host}")
         
         # Setup headers
         session.headers.update({
@@ -141,46 +92,14 @@ class TODOTPSender:
             'DNT': '1',
             'Connection': 'keep-alive',
             'Upgrade-Insecure-Requests': '1',
-            'Sec-Fetch-Dest': 'document',
-            'Sec-Fetch-Mode': 'navigate',
-            'Sec-Fetch-Site': 'none',
-            'Sec-Fetch-User': '?1'
         })
         
         return session
     
-    def _save_html(self, html: str, prefix: str):
-        """Save HTML for debugging - disabled in Termux by default"""
-        if not SAVE_HTML:
-            return
-        
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        filename = f"debug_{prefix}_{timestamp}.html"
-        
-        try:
-            with open(filename, 'w', encoding='utf-8') as f:
-                f.write(html)
-            ColorPrint.debug(f"Saved HTML to: {filename}")
-        except Exception as e:
-            ColorPrint.debug(f"Failed to save HTML: {e}")
-    
     def _get_csrf_from_cookie(self) -> Optional[str]:
         """Get CSRF token from cookie"""
         cookies = self.session.cookies.get_dict()
-        
-        # Check for x-ms-cpim-csrf cookie
-        csrf_cookie = cookies.get('x-ms-cpim-csrf')
-        if csrf_cookie:
-            ColorPrint.debug(f"Found CSRF in cookie: {csrf_cookie[:30]}...")
-            return csrf_cookie
-        
-        # Check other possible cookie names
-        for cookie_name in ['x-csrf-token', 'csrf', 'CSRF-TOKEN']:
-            if cookie_name in cookies:
-                ColorPrint.debug(f"Found CSRF in cookie '{cookie_name}': {cookies[cookie_name][:30]}...")
-                return cookies[cookie_name]
-        
-        return None
+        return cookies.get('x-ms-cpim-csrf')
     
     def _get_tx_from_cookie(self) -> Optional[str]:
         """Extract real tx from cookies"""
@@ -198,145 +117,62 @@ class TODOTPSender:
         return None
     
     def _parse_b2c_page(self, html: str, url: str) -> Dict:
-        """Parse B2C page to extract CSRF, tx, and other parameters"""
-        ColorPrint.debug("Parsing B2C page...")
+        """Parse B2C page to extract CSRF and tx"""
+        result = {'csrf_token': None, 'tx': None}
         
-        result = {
-            'csrf_token': None,
-            'tx': None,
-            'form_action': None,
-            'fields': {}
-        }
-        
-        # FIRST: Try to get CSRF from cookie
+        # Get CSRF from cookie
         csrf_cookie = self._get_csrf_from_cookie()
         if csrf_cookie:
             result['csrf_token'] = csrf_cookie
-            ColorPrint.debug(f"Using CSRF from cookie: {csrf_cookie[:30]}...")
         
         # Try to get tx from URL
         parsed = urlparse(url)
         query_params = parse_qs(parsed.query)
-        
         tx_param = query_params.get('tx', [None])[0]
         if tx_param:
             result['tx'] = tx_param
-            ColorPrint.debug(f"Found tx in URL: {tx_param[:50]}...")
         
-        # Try to get csrf from URL (if not in cookie)
+        # Try to get csrf from URL
         if not result['csrf_token']:
             csrf_param = query_params.get('csrf_token', [None])[0]
             if csrf_param:
                 result['csrf_token'] = csrf_param
-                ColorPrint.debug(f"Found csrf in URL: {csrf_param[:50]}...")
         
-        # If not in cookie or URL, try HTML
+        # Try HTML for csrf
         if not result['csrf_token']:
-            # Look for csrf in meta tags
             csrf_meta = re.search(r'<meta\s+name=["\']csrf["\']\s+content=["\']([^"\']+)["\']', html, re.I)
             if csrf_meta:
                 result['csrf_token'] = csrf_meta.group(1)
-                ColorPrint.debug("Found csrf in meta tag")
         
         if not result['csrf_token']:
-            # Look for csrf in hidden inputs
             csrf_input = re.search(r'<input\s+type=["\']hidden["\']\s+name=["\']csrf_token["\']\s+value=["\']([^"\']+)["\']', html, re.I)
             if csrf_input:
                 result['csrf_token'] = csrf_input.group(1)
-                ColorPrint.debug("Found csrf in hidden input")
         
-        # Look for form action
-        form_match = re.search(r'<form[^>]*action=["\']([^"\']+)["\'][^>]*>', html, re.I)
-        if form_match:
-            result['form_action'] = form_match.group(1)
-            ColorPrint.debug(f"Found form action: {result['form_action'][:100]}...")
-        
-        # Look for SA_FIELDS (B2C configuration)
-        sa_match = re.search(r'var\s+SA_FIELDS\s*=\s*({[^;]+});', html)
-        if sa_match:
-            try:
-                sa_fields = json.loads(sa_match.group(1))
-                result['sa_fields'] = sa_fields
-                ColorPrint.debug("Found SA_FIELDS configuration")
-                
-                # Extract field configurations
-                if 'AttributeFields' in sa_fields:
-                    for field in sa_fields['AttributeFields']:
-                        if 'CONTROL_CLAIM' in field:
-                            claim = field['CONTROL_CLAIM']
-                            result['fields'][claim] = field
-                
-                # Check for display control (OTP)
-                if 'DisplayControlFields' in sa_fields:
-                    result['display_controls'] = sa_fields['DisplayControlFields']
-                    
-            except json.JSONDecodeError:
-                ColorPrint.debug("Failed to parse SA_FIELDS as JSON")
-        
-        # If still no tx, try to find in HTML
+        # Try HTML for tx
         if not result['tx']:
             tx_script = re.search(r'tx\s*=\s*["\']([^"\']+)["\']', html)
             if tx_script:
                 result['tx'] = tx_script.group(1)
-                ColorPrint.debug("Found tx in script tag")
         
-        # If still no tx, try looking for StateProperties
-        if not result['tx']:
-            state_match = re.search(r'StateProperties=([^&\s"\']+)', html)
-            if state_match:
-                result['tx'] = f"StateProperties={state_match.group(1)}"
-                ColorPrint.debug("Found StateProperties in HTML")
-        
-        # If still no tx, try from cookies
         if not result['tx']:
             tx_from_cookie = self._get_tx_from_cookie()
             if tx_from_cookie:
                 result['tx'] = tx_from_cookie
-                ColorPrint.debug("Found tx from cookie")
         
         return result
     
-    def load_tod_page(self) -> Dict:
-        """Step 0: Load the initial TOD page to get cookies and state"""
-        ColorPrint.step("Loading TOD onboarding page...")
-        
+    def load_tod_page(self):
+        """Load the initial TOD page"""
         url = f"{self.tod_base}/en/new-onboarding-v2"
-        
         try:
-            response = self.session.get(url, timeout=30)
-            
-            if self.debug:
-                ColorPrint.debug(f"Status: {response.status_code}")
-                ColorPrint.debug(f"Cookies: {dict(response.cookies)}")
-            
-            if response.status_code != 200:
-                ColorPrint.debug(f"TOD page returned {response.status_code}, continuing anyway...")
-            
-            # Save HTML
-            self._save_html(response.text, "tod_page")
-            
-            # Look for any state/configuration
-            page_data = {
-                'cookies': dict(response.cookies),
-                'csrf': self._get_csrf_from_cookie()
-            }
-            
-            ColorPrint.success("TOD page loaded")
-            return page_data
-            
-        except Exception as e:
-            ColorPrint.error(f"Failed to load TOD page: {e}")
-            # Continue anyway - B2C will work without TOD page
-            return {'cookies': {}, 'csrf': None}
+            self.session.get(url, timeout=30)
+        except:
+            pass
     
     def initialize_session(self, phone: str) -> Dict:
-        """Step 1: Initialize B2C session"""
-        ColorPrint.step("Initializing B2C session...")
-        
-        self.phone = phone
-        
-        # First load TOD page to get base cookies
-        tod_data = self.load_tod_page()
+        """Initialize B2C session"""
+        self.load_tod_page()
         
         # Generate nonce
         timestamp = int(time.time() * 1000)
@@ -350,8 +186,6 @@ class TODOTPSender:
             "loginMode": "OTP"
         }
         state = base64.b64encode(json.dumps(state_data).encode()).decode('ascii')
-        
-        # Device ID
         device_id = str(uuid.uuid4())
         
         params = {
@@ -382,67 +216,29 @@ class TODOTPSender:
         
         url = f"{self.base_url}/oauth2/v2.0/authorize"
         
-        ColorPrint.debug(f"Authorize URL: {url}")
-        ColorPrint.debug(f"Phone: {phone}")
-        ColorPrint.debug(f"Nonce: {nonce}")
-        ColorPrint.debug(f"State: {state[:50]}...")
-        
         try:
             response = self.session.get(url, params=params, allow_redirects=True, timeout=30)
             
-            if self.debug:
-                ColorPrint.debug(f"Status Code: {response.status_code}")
-                ColorPrint.debug(f"Final URL: {response.url}")
-                ColorPrint.debug(f"Cookies: {dict(response.cookies)}")
-                ColorPrint.debug(f"Content Length: {len(response.text)}")
-            
             if response.status_code != 200:
-                raise Exception(f"Failed to initialize session: HTTP {response.status_code}")
+                raise Exception(f"HTTP {response.status_code}")
             
-            # Save HTML for debugging
-            self._save_html(response.text, "init_session")
-            
-            # Parse page
             page_data = self._parse_b2c_page(response.text, response.url)
-            
-            # Add phone to result
-            page_data['phone'] = phone
-            page_data['session_cookies'] = dict(response.cookies)
-            page_data['page_url'] = response.url
-            
-            # FINAL CHECK: If we still don't have CSRF, try one more time
-            if not page_data['csrf_token']:
-                # Try to get from cookie one more time
-                csrf_cookie = self._get_csrf_from_cookie()
-                if csrf_cookie:
-                    page_data['csrf_token'] = csrf_cookie
-                    ColorPrint.debug(f"Found CSRF from cookie on retry: {csrf_cookie[:30]}...")
             
             if page_data['csrf_token']:
                 self.csrf_token = page_data['csrf_token']
                 self.tx = page_data['tx']
-                
-                ColorPrint.success(f"Session initialized successfully")
-                ColorPrint.info(f"CSRF Token: {page_data['csrf_token'][:30]}...")
-                ColorPrint.info(f"Tx Token: {page_data['tx'][:30] if page_data['tx'] else 'Not found'}...")
                 return page_data
             else:
-                # Dump all cookies for debugging
-                ColorPrint.debug(f"All cookies: {dict(self.session.cookies)}")
-                raise Exception("Failed to find CSRF token in response or cookies")
+                raise Exception("Failed to get CSRF token")
                 
-        except requests.exceptions.RequestException as e:
-            ColorPrint.error(f"Request failed: {e}")
-            raise
+        except Exception as e:
+            raise Exception(f"Session init failed: {str(e)}")
     
     def solve_captcha(self) -> str:
-        """Step 2: Solve reCAPTCHA Enterprise via CapSolver with proxy"""
-        ColorPrint.step("Solving reCAPTCHA via CapSolver...")
+        """Solve reCAPTCHA via CapSolver"""
+        sys.stdout.write(f"{Fore.CYAN}⏳ Solving captcha...{Fore.RESET}")
+        sys.stdout.flush()
         
-        # Show progress indicator for Termux
-        print(f"{Fore.CYAN}⏳ Solving captcha (this may take 20-45 seconds)...{Style.RESET_ALL}")
-        
-        # Create task with proxy (REQUIRED for Enterprise)
         task_data = {
             "clientKey": CAPSOLVER_API_KEY,
             "task": {
@@ -454,40 +250,31 @@ class TODOTPSender:
             }
         }
         
-        if self.debug:
-            ColorPrint.debug(f"CapSolver Task: {json.dumps(task_data, indent=2)[:500]}...")
-        
         try:
-            # Create task
             create_response = requests.post(
                 "https://api.capsolver.com/createTask",
                 json=task_data,
                 timeout=30
             )
             
-            if self.debug:
-                ColorPrint.debug(f"Create Response: {create_response.text[:200]}")
-            
             if create_response.status_code != 200:
-                raise Exception(f"CapSolver API error: HTTP {create_response.status_code} - {create_response.text}")
+                raise Exception("API error")
             
             task_result = create_response.json()
-            
             if task_result.get('errorId') != 0:
-                raise Exception(f"CapSolver error: {task_result.get('errorDescription', 'Unknown error')}")
+                raise Exception(task_result.get('errorDescription', 'Unknown error'))
             
             task_id = task_result.get('taskId')
-            ColorPrint.info(f"CapSolver Task ID: {task_id}")
             
-            # Wait for solution with progress
+            # Wait for solution
             spinner = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
             max_attempts = 30
+            
             for attempt in range(max_attempts):
                 time.sleep(2)
-                
-                # Show spinner
                 spin_idx = attempt % len(spinner)
-                print(f"\r{Fore.CYAN}⏳ {spinner[spin_idx]} Solving captcha... {attempt * 2}s elapsed{Style.RESET_ALL}", end='', flush=True)
+                sys.stdout.write(f"\r{Fore.CYAN}⏳ {spinner[spin_idx]} Solving captcha... {attempt * 2}s{Fore.RESET}")
+                sys.stdout.flush()
                 
                 result_response = requests.post(
                     "https://api.capsolver.com/getTaskResult",
@@ -499,44 +286,37 @@ class TODOTPSender:
                 )
                 
                 if result_response.status_code != 200:
-                    ColorPrint.debug(f"Get result failed: {result_response.status_code}")
                     continue
                 
                 result = result_response.json()
                 
                 if result.get('status') == 'ready':
-                    print()  # New line after spinner
                     token = result.get('solution', {}).get('gRecaptchaResponse')
                     if token:
-                        ColorPrint.success(f"Captcha solved successfully!")
-                        ColorPrint.debug(f"Token: {token[:50]}...")
-                        self.captcha_tokens_used.append(token)
+                        sys.stdout.write(f"\r{Fore.GREEN}✓ Captcha solved successfully!{Fore.RESET}\n")
+                        sys.stdout.flush()
                         return token
                     else:
-                        raise Exception("Token not found in solution")
+                        raise Exception("No token found")
                 
                 elif result.get('status') == 'failed':
-                    print()  # New line after spinner
-                    raise Exception(f"Captcha solving failed: {result.get('errorDescription', 'Unknown error')}")
+                    raise Exception(result.get('errorDescription', 'Failed'))
             
-            print()  # New line after spinner
-            raise Exception("Timeout waiting for captcha solution (30 attempts)")
+            raise Exception("Timeout")
             
-        except requests.exceptions.RequestException as e:
-            ColorPrint.error(f"CapSolver request failed: {e}")
+        except Exception as e:
+            sys.stdout.write(f"\r{Fore.RED}✗ Captcha failed: {str(e)}{Fore.RESET}\n")
+            sys.stdout.flush()
             raise
     
     def submit_signup_form(self, phone: str, name: str, captcha_token: str, 
                           csrf_token: str, tx: str) -> Dict:
-        """Step 3: Submit the signup form"""
-        ColorPrint.step("Submitting signup form...")
-        
+        """Submit the signup form"""
         # Fix tx if placeholder
         if tx == '+t.transId+' or tx == '+t.transId+':
             real_tx = self._get_tx_from_cookie()
             if real_tx:
                 tx = real_tx
-                ColorPrint.debug(f"Using recovered tx for submit: {tx[:50]}...")
         
         url = f"{self.base_url}/{B2C_POLICY}/SelfAsserted"
         
@@ -563,27 +343,15 @@ class TODOTPSender:
             'X-Requested-With': 'XMLHttpRequest'
         }
         
-        if self.debug:
-            ColorPrint.debug(f"Submit URL: {url}")
-            ColorPrint.debug(f"CSRF: {csrf_token[:30]}...")
-            ColorPrint.debug(f"Phone: {phone}")
-            ColorPrint.debug(f"Name: {name}")
-            ColorPrint.debug(f"Data: {data}")
-        
         try:
             response = self.session.post(url, params=params, data=data, headers=headers, timeout=30)
             
-            if self.debug:
-                ColorPrint.debug(f"Status: {response.status_code}")
-                ColorPrint.debug(f"Response: {response.text[:200]}")
-            
             if response.status_code != 200:
-                raise Exception(f"Form submission failed: HTTP {response.status_code} - {response.text}")
+                raise Exception(f"HTTP {response.status_code}")
             
-            # Handle case where response has multiple JSON objects concatenated
             response_text = response.text.strip()
             
-            # Parse ALL JSON objects in the response
+            # Parse JSON response
             results = []
             brace_count = 0
             start_pos = 0
@@ -596,65 +364,42 @@ class TODOTPSender:
                 elif char == '}':
                     brace_count -= 1
                     if brace_count == 0:
-                        # Found a complete JSON object
                         json_str = response_text[start_pos:i+1]
                         try:
                             obj = json.loads(json_str)
                             results.append(obj)
-                            ColorPrint.debug(f"Parsed JSON: {obj}")
-                        except json.JSONDecodeError:
-                            ColorPrint.debug(f"Failed to parse: {json_str[:50]}...")
+                        except:
+                            pass
             
             if not results:
-                raise Exception(f"No valid JSON found in response: {response_text[:200]}")
+                raise Exception("No JSON found")
             
-            # Look for a success response (status 200)
-            success_result = None
+            # Check for success or login flow
             for result in results:
                 if result.get('status') == '200':
-                    success_result = result
-                    break
+                    return {'status': '200'}
             
-            if success_result:
-                ColorPrint.success("Form submitted successfully!")
-                return success_result
-            else:
-                # If we got a 400, it might be because the phone number already exists
-                first_result = results[0] if results else {}
-                ColorPrint.info(f"Response: {first_result}")
+            # Check if phone exists (login flow)
+            first_result = results[0] if results else {}
+            error_msg = json.dumps(first_result).lower()
+            if 'already exists' in error_msg or 'already used' in error_msg:
+                return {'status': '200', 'is_login_flow': True}
+            
+            raise Exception("Submission failed")
                 
-                # Check if it's a duplicate phone number error
-                error_msg = json.dumps(first_result).lower()
-                if 'already exists' in error_msg or 'already used' in error_msg or 'exists' in error_msg:
-                    ColorPrint.info("Phone number may already be registered. Trying OTP login flow...")
-                    return {'status': '200', 'is_login_flow': True}
-                
-                raise Exception(f"Form submission failed: {first_result}")
-                
-        except json.JSONDecodeError as e:
-            ColorPrint.debug(f"JSON parse error: {e}")
-            self._save_html(response.text, "submit_form_html")
-            raise Exception(f"Unexpected response format: {response.text[:200]}")
-        except requests.exceptions.RequestException as e:
-            ColorPrint.error(f"Request failed: {e}")
-            raise
+        except Exception as e:
+            raise Exception(f"Form submission failed: {str(e)}")
     
-    def confirm_self_asserted(self, csrf_token: str, tx: str, phone: str) -> Tuple[str, str]:
-        """Step 4: Confirm the self-asserted step - MUST use the correct URL path"""
-        ColorPrint.step("Confirming form submission...")
-        
+    def confirm_self_asserted(self, csrf_token: str, tx: str) -> Tuple[str, str]:
+        """Confirm the self-asserted step"""
         # Fix tx if placeholder
         if tx == '+t.transId+' or tx == '+t.transId+':
             real_tx = self._get_tx_from_cookie()
             if real_tx:
                 tx = real_tx
-                ColorPrint.debug(f"Using recovered tx for confirm: {tx[:50]}...")
         
-        # CRITICAL: The URL must include the policy name before /api
-        # From HAR: /{policy}/api/SelfAsserted/confirmed
         url = f"{self.base_url}/{B2C_POLICY}/api/SelfAsserted/confirmed"
         
-        # Build diags with proper format
         diags = {
             "pageViewId": str(uuid.uuid4()),
             "pageId": "SelfAsserted",
@@ -677,85 +422,43 @@ class TODOTPSender:
             'Cache-Control': 'no-cache'
         }
         
-        if self.debug:
-            ColorPrint.debug(f"Confirm URL: {url}")
-            ColorPrint.debug(f"CSRF: {csrf_token[:30]}...")
-            ColorPrint.debug(f"TX: {tx[:50]}...")
-            ColorPrint.debug(f"Phone: {phone}")
-        
         try:
             response = self.session.get(url, params=params, headers=headers, allow_redirects=True, timeout=30)
             
-            if self.debug:
-                ColorPrint.debug(f"Status: {response.status_code}")
-                ColorPrint.debug(f"Response length: {len(response.text)}")
-                ColorPrint.debug(f"Response preview: {response.text[:500]}")
-            
             if response.status_code != 200:
-                raise Exception(f"Confirmation failed: HTTP {response.status_code} - {response.text}")
+                raise Exception(f"HTTP {response.status_code}")
             
-            # Save HTML for debugging
-            self._save_html(response.text, "confirm_page")
-            
-            # Check if response contains OTP elements
-            if 'SendCode' in response.text or 'SA_FIELDS' in response.text:
-                ColorPrint.success("Form confirmed successfully!")
-                return csrf_token, response.text
-            
-            # If response is JSON error, try to extract meaning
-            if response.text.startswith('{'):
-                try:
-                    result = json.loads(response.text)
-                    ColorPrint.debug(f"Confirm response: {result}")
-                except:
-                    pass
-            
-            # Even if we get an error, the phone might still be stored
             return csrf_token, response.text
             
-        except requests.exceptions.RequestException as e:
-            ColorPrint.error(f"Request failed: {e}")
-            raise
+        except Exception as e:
+            raise Exception(f"Confirmation failed: {str(e)}")
     
     def _extract_send_code_url(self, html: str) -> Optional[str]:
-        """Extract SendCode URL from the HTML response"""
-        # Look for the SendCode form action
-        # Pattern from HAR: /{policy}/SelfAsserted/DisplayControlAction/vbeta/VerificationControlSignUpPhone/SendCode
+        """Extract SendCode URL from HTML"""
         form_match = re.search(r'<form[^>]*action=["\']([^"\']+SendCode[^"\']*)["\']', html)
         if form_match:
-            send_code_url = form_match.group(1)
-            ColorPrint.debug(f"Found SendCode form action: {send_code_url}")
-            return send_code_url
+            return form_match.group(1)
         
-        # Try alternative pattern - look for the endpoint in the HTML
         endpoint_match = re.search(r'/SelfAsserted/DisplayControlAction/vbeta/[^"\']+/SendCode', html)
         if endpoint_match:
-            send_code_url = endpoint_match.group(0)
-            ColorPrint.debug(f"Found SendCode endpoint: {send_code_url}")
-            return send_code_url
+            return endpoint_match.group(0)
         
         return None
     
     def send_otp_code(self, phone: str, csrf_token: str, tx: str, page_html: str) -> Dict:
-        """Step 5: Send OTP code - extract URL from the confirmed page"""
-        ColorPrint.step("Sending OTP code...")
-        
+        """Send OTP code"""
         # Fix tx if placeholder
         if tx == '+t.transId+' or tx == '+t.transId+':
             real_tx = self._get_tx_from_cookie()
             if real_tx:
                 tx = real_tx
-                ColorPrint.debug(f"Using recovered tx for send: {tx[:50]}...")
         
-        # Try to extract SendCode URL from the HTML
+        # Extract or construct SendCode URL
         send_code_url = self._extract_send_code_url(page_html)
         
-        # If not found, construct from the HAR pattern
         if not send_code_url:
             send_code_url = f"/{B2C_POLICY}/SelfAsserted/DisplayControlAction/vbeta/VerificationControlSignUpPhone/SendCode"
-            ColorPrint.debug(f"Using constructed SendCode URL: {send_code_url}")
         
-        # Ensure the URL is absolute
         if send_code_url.startswith('/'):
             send_url = f"{self.base_url}{send_code_url}"
         elif send_code_url.startswith('http'):
@@ -763,7 +466,6 @@ class TODOTPSender:
         else:
             send_url = f"{self.base_url}/{send_code_url}"
         
-        # Make sure the URL ends with SendCode
         if not send_url.endswith('SendCode'):
             if send_url.endswith('/'):
                 send_url += 'SendCode'
@@ -788,25 +490,15 @@ class TODOTPSender:
             'X-Requested-With': 'XMLHttpRequest'
         }
         
-        if self.debug:
-            ColorPrint.debug(f"Send OTP URL: {send_url}")
-            ColorPrint.debug(f"Phone: {phone}")
-            ColorPrint.debug(f"Data: {data}")
-            ColorPrint.debug(f"CSRF: {csrf_token[:30]}...")
-            ColorPrint.debug(f"TX: {tx[:50]}...")
-        
         try:
             response = self.session.post(send_url, params=params, data=data, headers=headers, timeout=30)
             
-            if self.debug:
-                ColorPrint.debug(f"Status: {response.status_code}")
-                ColorPrint.debug(f"Response: {response.text[:200]}")
-            
             if response.status_code != 200:
-                raise Exception(f"Failed to send OTP: HTTP {response.status_code} - {response.text}")
+                raise Exception(f"HTTP {response.status_code}")
             
-            # Handle concatenated JSON response
             response_text = response.text.strip()
+            
+            # Parse JSON response
             results = []
             brace_count = 0
             start_pos = 0
@@ -827,146 +519,174 @@ class TODOTPSender:
                             pass
             
             if not results:
-                raise Exception(f"No valid JSON found: {response_text[:200]}")
+                raise Exception("No JSON found")
             
-            # Look for success
-            success_result = None
+            # Check for success
             for result in results:
                 if result.get('status') == '200':
-                    success_result = result
-                    break
+                    return result
             
-            if success_result:
-                ColorPrint.success("OTP sent successfully!")
-                ColorPrint.info(f"Check your phone {phone} for the code")
-                if 'message' in success_result:
-                    ColorPrint.info(f"Message: {success_result['message']}")
-                return success_result
-            else:
-                # Check if we got a 400 with a message
-                first_result = results[0] if results else {}
-                if first_result.get('status') == '400':
-                    error_msg = first_result.get('message', '')
-                    if 'already' in error_msg.lower() or 'exists' in error_msg.lower():
-                        ColorPrint.info("Phone already has an OTP sent recently")
-                        return {'status': '200', 'message': 'OTP may already be sent'}
-                raise Exception(f"OTP send failed: {first_result}")
+            # Check if OTP already sent
+            first_result = results[0] if results else {}
+            if first_result.get('status') == '400':
+                error_msg = first_result.get('message', '').lower()
+                if 'already' in error_msg or 'exists' in error_msg:
+                    return {'status': '200', 'message': 'OTP already sent'}
+            
+            raise Exception(f"OTP send failed: {first_result}")
                 
-        except json.JSONDecodeError:
-            self._save_html(response.text, "send_otp_html")
-            raise Exception(f"Unexpected response format: {response.text[:200]}")
-        except requests.exceptions.RequestException as e:
-            ColorPrint.error(f"Request failed: {e}")
-            raise
+        except Exception as e:
+            raise Exception(f"OTP send failed: {str(e)}")
     
-    def send_otp(self, phone: str, name: str = "User") -> Dict:
+    def send_otp(self, phone: str) -> Dict:
         """Complete flow to send OTP"""
-        ColorPrint.header("📱 Starting OTP Send Process")
-        ColorPrint.info(f"Phone: {phone}")
-        ColorPrint.info(f"Name: {name}")
-        print()
-        
         try:
-            # Step 0: Load TOD page first
-            ColorPrint.step("Loading TOD onboarding page...")
-            tod_url = f"{self.tod_base}/en/new-onboarding-v2"
-            response = self.session.get(tod_url, timeout=30)
-            if response.status_code == 200:
-                ColorPrint.success("TOD page loaded")
-                self._save_html(response.text, "tod_page")
-            else:
-                ColorPrint.info(f"TOD page returned {response.status_code}, continuing anyway...")
+            # Generate random name
+            name = generate_random_name()
             
-            # Step 1: Initialize session
+            # Initialize session
             session_data = self.initialize_session(phone)
             csrf_token = session_data['csrf_token']
             tx = session_data['tx']
             
-            if not csrf_token:
-                raise Exception("Failed to get CSRF token")
-            if not tx:
-                raise Exception("Failed to get tx token")
+            if not csrf_token or not tx:
+                return {'success': False, 'error': 'Failed to get tokens'}
             
-            # Step 2: Solve captcha
+            # Solve captcha
             captcha_token = self.solve_captcha()
             
-            # Step 3: Submit form
-            submit_result = self.submit_signup_form(
-                phone, name, captcha_token, csrf_token, tx
-            )
+            # Submit form
+            submit_result = self.submit_signup_form(phone, name, captcha_token, csrf_token, tx)
             
-            # Step 4: Confirm - this is CRITICAL and must use the correct URL
-            new_csrf, confirm_html = self.confirm_self_asserted(csrf_token, tx, phone)
+            # Confirm
+            new_csrf, confirm_html = self.confirm_self_asserted(csrf_token, tx)
             
-            # Step 5: Send OTP
+            # Send OTP
             otp_result = self.send_otp_code(phone, new_csrf, tx, confirm_html)
-            
-            ColorPrint.header("✅ OTP Send Complete!")
-            ColorPrint.success(f"OTP sent to {phone}")
-            ColorPrint.info("You can now enter the verification code to complete login")
             
             return {
                 'success': True,
                 'phone': phone,
-                'csrf_token': new_csrf,
-                'tx': tx,
-                'otp_result': otp_result,
-                'captcha_tokens_used': self.captcha_tokens_used
+                'name': name,
+                'otp_result': otp_result
             }
             
         except Exception as e:
-            ColorPrint.header("❌ OTP Send Failed")
-            ColorPrint.error(str(e))
-            
-            if self.debug:
-                ColorPrint.debug(f"Exception type: {type(e).__name__}")
-                import traceback
-                traceback.print_exc()
-            
             return {
                 'success': False,
-                'error': str(e),
-                'captcha_tokens_used': self.captcha_tokens_used
+                'phone': phone,
+                'error': str(e)
             }
 
+def load_numbers_from_file(filepath: str) -> list:
+    """Load phone numbers from a text file - keeps numbers as-is"""
+    numbers = []
+    try:
+        with open(filepath, 'r') as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith('#'):
+                    # Remove any extra spaces but keep the number as-is
+                    line = line.replace(' ', '').replace('\t', '')
+                    if line:
+                        # Keep the number exactly as provided (no + added)
+                        numbers.append(line)
+    except FileNotFoundError:
+        print(f"{Fore.RED}✗ File not found: {filepath}{Fore.RESET}")
+        return []
+    except Exception as e:
+        print(f"{Fore.RED}✗ Error reading file: {e}{Fore.RESET}")
+        return []
+    
+    return numbers
+
 def main():
-    """Main entry point"""
+    """Main entry point with batch processing"""
     print(f"{Fore.CYAN}{Style.BRIGHT}")
     print("╔══════════════════════════════════════════════════╗")
-    print("║        TOD OTP Sender - Termux v1.1             ║")
-    print("║        Built with CapSolver + Proxy Support     ║")
+    print("║        TOD OTP Sender - Batch Mode              ║")
+    print("║        Termux Edition                           ║")
     print("╚══════════════════════════════════════════════════╝")
     print(Style.RESET_ALL)
     
-    # Get input
-    phone = input(f"{Fore.YELLOW}Enter phone number (e.g., +218913130057): {Style.RESET_ALL}").strip()
-    if not phone:
-        print(f"{Fore.RED}Phone number required!{Style.RESET_ALL}")
+    # Get file path
+    filepath = input(f"{Fore.YELLOW}Enter path to numbers.txt: {Fore.RESET}").strip()
+    
+    if not filepath:
+        print(f"{Fore.RED}✗ File path required!{Fore.RESET}")
         return
     
-    # Add + if missing
-    if not phone.startswith('+'):
-        phone = '+' + phone
+    # Expand ~ to home directory
+    if filepath.startswith('~'):
+        filepath = os.path.expanduser(filepath)
     
-    name = input(f"{Fore.YELLOW}Enter display name (optional, default: User): {Style.RESET_ALL}").strip()
-    if not name:
-        name = "User"
+    # Load numbers
+    numbers = load_numbers_from_file(filepath)
     
-    # Create sender
-    sender = TODOTPSender(debug=True)
+    if not numbers:
+        print(f"{Fore.RED}✗ No valid numbers found in file{Fore.RESET}")
+        return
     
-    # Send OTP
-    result = sender.send_otp(phone, name)
+    print(f"{Fore.GREEN}✓ Loaded {len(numbers)} numbers from {filepath}{Fore.RESET}")
+    print(f"{Fore.YELLOW}Starting batch processing...{Fore.RESET}\n")
     
-    if result['success']:
-        print(f"\n{Fore.GREEN}✓ OTP sent successfully!{Style.RESET_ALL}")
-        if result.get('captcha_tokens_used'):
-            print(f"{Fore.CYAN}Used {len(result['captcha_tokens_used'])} captcha token(s){Style.RESET_ALL}")
-    else:
-        print(f"\n{Fore.RED}✗ Failed to send OTP{Style.RESET_ALL}")
-        print(f"{Fore.RED}Error: {result.get('error', 'Unknown error')}{Style.RESET_ALL}")
+    # Process numbers
+    sender = TODOTPSender()
+    results = []
     
-    print(f"\n{Fore.YELLOW}Check ~/tod_debug.log for detailed logs{Style.RESET_ALL}")
+    for i, phone in enumerate(numbers, 1):
+        print(f"\n{Fore.CYAN}[{i}/{len(numbers)}] Processing: {phone}{Fore.RESET}")
+        print("-" * 40)
+        
+        result = sender.send_otp(phone)
+        
+        if result['success']:
+            print(f"{Fore.GREEN}✓ OTP sent to {phone} (Name: {result.get('name', 'Unknown')}){Fore.RESET}")
+            results.append({'phone': phone, 'status': 'SUCCESS', 'name': result.get('name')})
+        else:
+            print(f"{Fore.RED}✗ Failed to send OTP to {phone}: {result.get('error', 'Unknown error')}{Fore.RESET}")
+            results.append({'phone': phone, 'status': 'FAILED', 'error': result.get('error')})
+        
+        # Add delay between attempts
+        if i < len(numbers):
+            time.sleep(3)
+    
+    # Show summary
+    print(f"\n{Fore.CYAN}{'='*60}{Fore.RESET}")
+    print(f"{Fore.CYAN}{Style.BRIGHT}📊 Summary{Fore.RESET}")
+    print(f"{Fore.CYAN}{'='*60}{Fore.RESET}")
+    
+    successful = sum(1 for r in results if r['status'] == 'SUCCESS')
+    failed = sum(1 for r in results if r['status'] == 'FAILED')
+    
+    print(f"{Fore.GREEN}✓ Successful: {successful}{Fore.RESET}")
+    print(f"{Fore.RED}✗ Failed: {failed}{Fore.RESET}")
+    print(f"{Fore.YELLOW}Total: {len(results)}{Fore.RESET}")
+    
+    # Save results to file
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    result_file = f"otp_results_{timestamp}.txt"
+    
+    try:
+        with open(result_file, 'w') as f:
+            f.write("TOD OTP Results\n")
+            f.write("=" * 50 + "\n\n")
+            for r in results:
+                if r['status'] == 'SUCCESS':
+                    f.write(f"✓ {r['phone']} - SUCCESS (Name: {r.get('name', 'Unknown')})\n")
+                else:
+                    f.write(f"✗ {r['phone']} - FAILED: {r.get('error', 'Unknown')}\n")
+        
+        print(f"\n{Fore.YELLOW}📝 Results saved to: {result_file}{Fore.RESET}")
+    except:
+        pass
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print(f"\n{Fore.YELLOW}⚠️ Interrupted by user{Fore.RESET}")
+        sys.exit(0)
+    except Exception as e:
+        print(f"\n{Fore.RED}✗ Unexpected error: {e}{Fore.RESET}")
+        sys.exit(1)
