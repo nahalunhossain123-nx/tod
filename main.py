@@ -18,7 +18,7 @@ import os
 import sys
 import random
 
-# Disable all logging
+# Disable all logging by default
 logging.disable(logging.CRITICAL)
 
 # Import config
@@ -39,6 +39,28 @@ except ImportError:
     class Style:
         BRIGHT = ''
         RESET_ALL = '\033[0m'
+
+# Debug logger
+class DebugLogger:
+    """Simple debug logger that respects DEBUG flag"""
+    @staticmethod
+    def log(msg):
+        if DEBUG:
+            print(f"{Fore.MAGENTA}[DEBUG] {msg}{Fore.RESET}")
+    
+    @staticmethod
+    def request(url, method="GET", data=None):
+        if DEBUG:
+            print(f"{Fore.MAGENTA}[DEBUG] {method} {url}{Fore.RESET}")
+            if data:
+                print(f"{Fore.MAGENTA}[DEBUG] Data: {data}{Fore.RESET}")
+    
+    @staticmethod
+    def response(status, text=""):
+        if DEBUG:
+            print(f"{Fore.MAGENTA}[DEBUG] Status: {status}{Fore.RESET}")
+            if text and len(text) < 500:
+                print(f"{Fore.MAGENTA}[DEBUG] Response: {text[:200]}{Fore.RESET}")
 
 # Random name generator
 FIRST_NAMES = [
@@ -67,6 +89,11 @@ class TODOTPSender:
         self.tod_base = "https://www.tod.tv"
         self.tx = None
         self.csrf_token = None
+        
+        if DEBUG:
+            DebugLogger.log(f"TOD OTP Sender initialized")
+            DebugLogger.log(f"Proxy: {PROXY.split('@')[1] if '@' in PROXY else PROXY}")
+            DebugLogger.log(f"User-Agent: {ANDROID_USER_AGENT[:50]}...")
     
     def _create_session(self) -> requests.Session:
         """Create HTTP session with proxy and headers"""
@@ -82,6 +109,8 @@ class TODOTPSender:
                 'http': proxy_url,
                 'https': proxy_url
             }
+            if DEBUG:
+                DebugLogger.log(f"Proxy configured: {host}")
         
         # Setup headers
         session.headers.update({
@@ -99,7 +128,10 @@ class TODOTPSender:
     def _get_csrf_from_cookie(self) -> Optional[str]:
         """Get CSRF token from cookie"""
         cookies = self.session.cookies.get_dict()
-        return cookies.get('x-ms-cpim-csrf')
+        csrf = cookies.get('x-ms-cpim-csrf')
+        if DEBUG and csrf:
+            DebugLogger.log(f"CSRF from cookie: {csrf[:30]}...")
+        return csrf
     
     def _get_tx_from_cookie(self) -> Optional[str]:
         """Extract real tx from cookies"""
@@ -111,7 +143,10 @@ class TODOTPSender:
                 if 'T_DIC' in tx_data and len(tx_data['T_DIC']) > 0:
                     tid = tx_data['T_DIC'][0].get('I')
                     if tid:
-                        return f"StateProperties={base64.b64encode(json.dumps({'TID': tid}).encode()).decode()}"
+                        tx_value = f"StateProperties={base64.b64encode(json.dumps({'TID': tid}).encode()).decode()}"
+                        if DEBUG:
+                            DebugLogger.log(f"TX from cookie: {tx_value[:50]}...")
+                        return tx_value
             except:
                 pass
         return None
@@ -131,29 +166,39 @@ class TODOTPSender:
         tx_param = query_params.get('tx', [None])[0]
         if tx_param:
             result['tx'] = tx_param
+            if DEBUG:
+                DebugLogger.log(f"TX from URL: {tx_param[:50]}...")
         
         # Try to get csrf from URL
         if not result['csrf_token']:
             csrf_param = query_params.get('csrf_token', [None])[0]
             if csrf_param:
                 result['csrf_token'] = csrf_param
+                if DEBUG:
+                    DebugLogger.log(f"CSRF from URL: {csrf_param[:30]}...")
         
         # Try HTML for csrf
         if not result['csrf_token']:
             csrf_meta = re.search(r'<meta\s+name=["\']csrf["\']\s+content=["\']([^"\']+)["\']', html, re.I)
             if csrf_meta:
                 result['csrf_token'] = csrf_meta.group(1)
+                if DEBUG:
+                    DebugLogger.log("CSRF from meta tag")
         
         if not result['csrf_token']:
             csrf_input = re.search(r'<input\s+type=["\']hidden["\']\s+name=["\']csrf_token["\']\s+value=["\']([^"\']+)["\']', html, re.I)
             if csrf_input:
                 result['csrf_token'] = csrf_input.group(1)
+                if DEBUG:
+                    DebugLogger.log("CSRF from hidden input")
         
         # Try HTML for tx
         if not result['tx']:
             tx_script = re.search(r'tx\s*=\s*["\']([^"\']+)["\']', html)
             if tx_script:
                 result['tx'] = tx_script.group(1)
+                if DEBUG:
+                    DebugLogger.log("TX from script tag")
         
         if not result['tx']:
             tx_from_cookie = self._get_tx_from_cookie()
@@ -165,13 +210,22 @@ class TODOTPSender:
     def load_tod_page(self):
         """Load the initial TOD page"""
         url = f"{self.tod_base}/en/new-onboarding-v2"
+        if DEBUG:
+            DebugLogger.request(url, "GET")
         try:
-            self.session.get(url, timeout=30)
+            response = self.session.get(url, timeout=30)
+            if DEBUG:
+                DebugLogger.response(response.status_code)
         except:
+            if DEBUG:
+                DebugLogger.log("Failed to load TOD page")
             pass
     
     def initialize_session(self, phone: str) -> Dict:
         """Initialize B2C session"""
+        if DEBUG:
+            DebugLogger.log(f"Initializing session for: {phone}")
+        
         self.load_tod_page()
         
         # Generate nonce
@@ -216,8 +270,14 @@ class TODOTPSender:
         
         url = f"{self.base_url}/oauth2/v2.0/authorize"
         
+        if DEBUG:
+            DebugLogger.request(url, "GET", params)
+        
         try:
             response = self.session.get(url, params=params, allow_redirects=True, timeout=30)
+            
+            if DEBUG:
+                DebugLogger.response(response.status_code, response.text[:200])
             
             if response.status_code != 200:
                 raise Exception(f"HTTP {response.status_code}")
@@ -227,15 +287,22 @@ class TODOTPSender:
             if page_data['csrf_token']:
                 self.csrf_token = page_data['csrf_token']
                 self.tx = page_data['tx']
+                if DEBUG:
+                    DebugLogger.log(f"Session initialized. CSRF: {self.csrf_token[:30]}..., TX: {self.tx[:30] if self.tx else 'None'}...")
                 return page_data
             else:
                 raise Exception("Failed to get CSRF token")
                 
         except Exception as e:
+            if DEBUG:
+                DebugLogger.log(f"Session init failed: {str(e)}")
             raise Exception(f"Session init failed: {str(e)}")
     
     def solve_captcha(self) -> str:
         """Solve reCAPTCHA via CapSolver"""
+        if DEBUG:
+            DebugLogger.log("Solving captcha via CapSolver")
+        
         sys.stdout.write(f"{Fore.CYAN}⏳ Solving captcha...{Fore.RESET}")
         sys.stdout.flush()
         
@@ -250,12 +317,18 @@ class TODOTPSender:
             }
         }
         
+        if DEBUG:
+            DebugLogger.log(f"CapSolver task data: {json.dumps(task_data, indent=2)[:500]}")
+        
         try:
             create_response = requests.post(
                 "https://api.capsolver.com/createTask",
                 json=task_data,
                 timeout=30
             )
+            
+            if DEBUG:
+                DebugLogger.response(create_response.status_code, create_response.text[:200])
             
             if create_response.status_code != 200:
                 raise Exception("API error")
@@ -265,6 +338,8 @@ class TODOTPSender:
                 raise Exception(task_result.get('errorDescription', 'Unknown error'))
             
             task_id = task_result.get('taskId')
+            if DEBUG:
+                DebugLogger.log(f"CapSolver Task ID: {task_id}")
             
             # Wait for solution
             spinner = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
@@ -295,6 +370,8 @@ class TODOTPSender:
                     if token:
                         sys.stdout.write(f"\r{Fore.GREEN}✓ Captcha solved successfully!{Fore.RESET}\n")
                         sys.stdout.flush()
+                        if DEBUG:
+                            DebugLogger.log(f"Captcha token: {token[:50]}...")
                         return token
                     else:
                         raise Exception("No token found")
@@ -307,16 +384,23 @@ class TODOTPSender:
         except Exception as e:
             sys.stdout.write(f"\r{Fore.RED}✗ Captcha failed: {str(e)}{Fore.RESET}\n")
             sys.stdout.flush()
+            if DEBUG:
+                DebugLogger.log(f"Captcha error: {str(e)}")
             raise
     
     def submit_signup_form(self, phone: str, name: str, captcha_token: str, 
                           csrf_token: str, tx: str) -> Dict:
         """Submit the signup form"""
+        if DEBUG:
+            DebugLogger.log(f"Submitting signup form for {phone} with name {name}")
+        
         # Fix tx if placeholder
         if tx == '+t.transId+' or tx == '+t.transId+':
             real_tx = self._get_tx_from_cookie()
             if real_tx:
                 tx = real_tx
+                if DEBUG:
+                    DebugLogger.log(f"Fixed TX from placeholder: {tx[:50]}...")
         
         url = f"{self.base_url}/{B2C_POLICY}/SelfAsserted"
         
@@ -343,8 +427,15 @@ class TODOTPSender:
             'X-Requested-With': 'XMLHttpRequest'
         }
         
+        if DEBUG:
+            DebugLogger.request(url, "POST", data)
+            DebugLogger.log(f"CSRF: {csrf_token[:30]}...")
+        
         try:
             response = self.session.post(url, params=params, data=data, headers=headers, timeout=30)
+            
+            if DEBUG:
+                DebugLogger.response(response.status_code, response.text[:200])
             
             if response.status_code != 200:
                 raise Exception(f"HTTP {response.status_code}")
@@ -377,26 +468,37 @@ class TODOTPSender:
             # Check for success or login flow
             for result in results:
                 if result.get('status') == '200':
+                    if DEBUG:
+                        DebugLogger.log("Form submitted successfully")
                     return {'status': '200'}
             
             # Check if phone exists (login flow)
             first_result = results[0] if results else {}
             error_msg = json.dumps(first_result).lower()
             if 'already exists' in error_msg or 'already used' in error_msg:
+                if DEBUG:
+                    DebugLogger.log("Phone already registered, using login flow")
                 return {'status': '200', 'is_login_flow': True}
             
             raise Exception("Submission failed")
                 
         except Exception as e:
+            if DEBUG:
+                DebugLogger.log(f"Form submission error: {str(e)}")
             raise Exception(f"Form submission failed: {str(e)}")
     
     def confirm_self_asserted(self, csrf_token: str, tx: str) -> Tuple[str, str]:
         """Confirm the self-asserted step"""
+        if DEBUG:
+            DebugLogger.log("Confirming self-asserted step")
+        
         # Fix tx if placeholder
         if tx == '+t.transId+' or tx == '+t.transId+':
             real_tx = self._get_tx_from_cookie()
             if real_tx:
                 tx = real_tx
+                if DEBUG:
+                    DebugLogger.log(f"Fixed TX for confirm: {tx[:50]}...")
         
         url = f"{self.base_url}/{B2C_POLICY}/api/SelfAsserted/confirmed"
         
@@ -422,36 +524,60 @@ class TODOTPSender:
             'Cache-Control': 'no-cache'
         }
         
+        if DEBUG:
+            DebugLogger.request(url, "GET", params)
+        
         try:
             response = self.session.get(url, params=params, headers=headers, allow_redirects=True, timeout=30)
+            
+            if DEBUG:
+                DebugLogger.response(response.status_code, response.text[:200])
             
             if response.status_code != 200:
                 raise Exception(f"HTTP {response.status_code}")
             
+            if DEBUG:
+                DebugLogger.log("Confirmation successful")
+            
             return csrf_token, response.text
             
         except Exception as e:
+            if DEBUG:
+                DebugLogger.log(f"Confirmation error: {str(e)}")
             raise Exception(f"Confirmation failed: {str(e)}")
     
     def _extract_send_code_url(self, html: str) -> Optional[str]:
         """Extract SendCode URL from HTML"""
         form_match = re.search(r'<form[^>]*action=["\']([^"\']+SendCode[^"\']*)["\']', html)
         if form_match:
-            return form_match.group(1)
+            url = form_match.group(1)
+            if DEBUG:
+                DebugLogger.log(f"Found SendCode URL in form: {url}")
+            return url
         
         endpoint_match = re.search(r'/SelfAsserted/DisplayControlAction/vbeta/[^"\']+/SendCode', html)
         if endpoint_match:
-            return endpoint_match.group(0)
+            url = endpoint_match.group(0)
+            if DEBUG:
+                DebugLogger.log(f"Found SendCode endpoint: {url}")
+            return url
         
+        if DEBUG:
+            DebugLogger.log("No SendCode URL found, using constructed URL")
         return None
     
     def send_otp_code(self, phone: str, csrf_token: str, tx: str, page_html: str) -> Dict:
         """Send OTP code"""
+        if DEBUG:
+            DebugLogger.log(f"Sending OTP to {phone}")
+        
         # Fix tx if placeholder
         if tx == '+t.transId+' or tx == '+t.transId+':
             real_tx = self._get_tx_from_cookie()
             if real_tx:
                 tx = real_tx
+                if DEBUG:
+                    DebugLogger.log(f"Fixed TX for OTP send: {tx[:50]}...")
         
         # Extract or construct SendCode URL
         send_code_url = self._extract_send_code_url(page_html)
@@ -490,8 +616,15 @@ class TODOTPSender:
             'X-Requested-With': 'XMLHttpRequest'
         }
         
+        if DEBUG:
+            DebugLogger.request(send_url, "POST", data)
+            DebugLogger.log(f"CSRF: {csrf_token[:30]}...")
+        
         try:
             response = self.session.post(send_url, params=params, data=data, headers=headers, timeout=30)
+            
+            if DEBUG:
+                DebugLogger.response(response.status_code, response.text[:200])
             
             if response.status_code != 200:
                 raise Exception(f"HTTP {response.status_code}")
@@ -524,6 +657,8 @@ class TODOTPSender:
             # Check for success
             for result in results:
                 if result.get('status') == '200':
+                    if DEBUG:
+                        DebugLogger.log(f"OTP sent successfully: {result}")
                     return result
             
             # Check if OTP already sent
@@ -531,18 +666,29 @@ class TODOTPSender:
             if first_result.get('status') == '400':
                 error_msg = first_result.get('message', '').lower()
                 if 'already' in error_msg or 'exists' in error_msg:
+                    if DEBUG:
+                        DebugLogger.log("OTP already sent recently")
                     return {'status': '200', 'message': 'OTP already sent'}
             
+            if DEBUG:
+                DebugLogger.log(f"OTP send failed: {first_result}")
             raise Exception(f"OTP send failed: {first_result}")
                 
         except Exception as e:
+            if DEBUG:
+                DebugLogger.log(f"OTP send error: {str(e)}")
             raise Exception(f"OTP send failed: {str(e)}")
     
     def send_otp(self, phone: str) -> Dict:
         """Complete flow to send OTP"""
+        if DEBUG:
+            DebugLogger.log(f"Starting OTP flow for: {phone}")
+        
         try:
             # Generate random name
             name = generate_random_name()
+            if DEBUG:
+                DebugLogger.log(f"Generated name: {name}")
             
             # Initialize session
             session_data = self.initialize_session(phone)
@@ -564,6 +710,9 @@ class TODOTPSender:
             # Send OTP
             otp_result = self.send_otp_code(phone, new_csrf, tx, confirm_html)
             
+            if DEBUG:
+                DebugLogger.log(f"OTP flow completed successfully for {phone}")
+            
             return {
                 'success': True,
                 'phone': phone,
@@ -572,6 +721,8 @@ class TODOTPSender:
             }
             
         except Exception as e:
+            if DEBUG:
+                DebugLogger.log(f"OTP flow failed: {str(e)}")
             return {
                 'success': False,
                 'phone': phone,
@@ -608,6 +759,13 @@ def main():
     print("║        Termux Edition                           ║")
     print("╚══════════════════════════════════════════════════╝")
     print(Style.RESET_ALL)
+    
+    if DEBUG:
+        print(f"{Fore.YELLOW}⚠️ Debug mode is ENABLED - showing detailed logs{Fore.RESET}")
+    else:
+        print(f"{Fore.GREEN}✓ Debug mode is DISABLED - showing minimal output{Fore.RESET}")
+    
+    print()
     
     # Get file path
     filepath = input(f"{Fore.YELLOW}Enter path to numbers.txt: {Fore.RESET}").strip()
