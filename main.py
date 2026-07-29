@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 TOD OTP Sender - Termux Version
-Optimized for Android Termux environment with batch processing
+Optimized for Android Termux environment
 """
 
 import requests
@@ -16,35 +16,13 @@ from typing import Dict, Optional, Tuple
 from datetime import datetime
 import os
 import sys
-import random
-import traceback
 
-# Import config
-from config import *
-
-# Setup logging
-LOG_FILE = os.path.join(os.path.expanduser('~'), 'tod_debug.log')
-
-if DEBUG:
-    logging.basicConfig(
-        level=logging.DEBUG,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        handlers=[
-            logging.FileHandler(LOG_FILE),
-            logging.StreamHandler()
-        ]
-    )
-    logger = logging.getLogger(__name__)
-else:
-    logging.disable(logging.CRITICAL)
-    logger = logging.getLogger(__name__)
-    logger.setLevel(logging.WARNING)
-
-# Color support
+# Try to import colorama, fallback if not available
 try:
     from colorama import init, Fore, Style, Back
     init(autoreset=True)
 except ImportError:
+    # Fallback for colorama
     class Fore:
         RED = '\033[91m'
         GREEN = '\033[92m'
@@ -65,8 +43,28 @@ except ImportError:
     def init(autoreset=True):
         pass
 
+# Import config
+from config import *
+
+# Setup logging for Termux
+LOG_FILE = os.path.join(os.path.expanduser('~'), 'tod_debug.log')
+
+if DEBUG:
+    logging.basicConfig(
+        level=logging.DEBUG,
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+        handlers=[
+            logging.FileHandler(LOG_FILE),
+            logging.StreamHandler()
+        ]
+    )
+    logger = logging.getLogger(__name__)
+else:
+    logger = logging.getLogger(__name__)
+    logger.setLevel(logging.WARNING)
+
 class ColorPrint:
-    """Helper class for colored printing"""
+    """Helper class for colored printing with Termux support"""
     
     @staticmethod
     def step(msg):
@@ -99,26 +97,6 @@ class ColorPrint:
         print(f"{Fore.BLUE}{Style.BRIGHT} {msg}")
         print(f"{Fore.BLUE}{Style.BRIGHT}{'='*60}\n")
 
-# Random name generator
-FIRST_NAMES = [
-    "Ahmed", "Mohammed", "Ali", "Hassan", "Hussein", "Omar", "Osman", "Yusuf",
-    "Ibrahim", "Ismail", "Adam", "Nasser", "Khalid", "Saeed", "Rashid", "Mansour",
-    "Jamal", "Kamal", "Faisal", "Sultan", "Noor", "Amir", "Zayn", "Rayan",
-    "Salem", "Tariq", "Zayed", "Hamza", "Bilal", "Saif", "Malik", "Shahid"
-]
-
-LAST_NAMES = [
-    "Al-Rashid", "Al-Fahd", "Al-Saud", "Al-Mansour", "Al-Otaibi", "Al-Ghamdi",
-    "Al-Dosari", "Al-Shammari", "Al-Harbi", "Al-Mutairi", "Al-Enezi", "Al-Rajhi",
-    "Al-Subaie", "Al-Qahtani", "Al-Zahrani", "Al-Ghamdi", "Al-Omari", "Al-Shehri"
-]
-
-def generate_random_name():
-    """Generate a random Arabic-style name"""
-    first = random.choice(FIRST_NAMES)
-    last = random.choice(LAST_NAMES)
-    return f"{first} {last}"
-
 class TODOTPSender:
     def __init__(self, debug: bool = DEBUG):
         self.debug = debug
@@ -130,14 +108,12 @@ class TODOTPSender:
         self.tx = None
         self.csrf_token = None
         
-        if self.debug:
-            ColorPrint.header("🚀 TOD OTP Sender - Termux Edition (Debug Mode)")
+        ColorPrint.header("🚀 TOD OTP Sender - Termux Edition")
+        if debug:
             ColorPrint.info(f"Debug mode: ON")
             ColorPrint.info(f"Log file: {LOG_FILE}")
             ColorPrint.info(f"Proxy: {PROXY.split('@')[1] if '@' in PROXY else PROXY}")
             ColorPrint.info(f"User-Agent: {ANDROID_USER_AGENT[:50]}...")
-        else:
-            ColorPrint.header("🚀 TOD OTP Sender - Termux Edition")
     
     def _create_session(self) -> requests.Session:
         """Create HTTP session with proxy and headers"""
@@ -172,6 +148,21 @@ class TODOTPSender:
         })
         
         return session
+    
+    def _save_html(self, html: str, prefix: str):
+        """Save HTML for debugging - disabled in Termux by default"""
+        if not SAVE_HTML:
+            return
+        
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        filename = f"debug_{prefix}_{timestamp}.html"
+        
+        try:
+            with open(filename, 'w', encoding='utf-8') as f:
+                f.write(html)
+            ColorPrint.debug(f"Saved HTML to: {filename}")
+        except Exception as e:
+            ColorPrint.debug(f"Failed to save HTML: {e}")
     
     def _get_csrf_from_cookie(self) -> Optional[str]:
         """Get CSRF token from cookie"""
@@ -321,6 +312,9 @@ class TODOTPSender:
             if response.status_code != 200:
                 ColorPrint.debug(f"TOD page returned {response.status_code}, continuing anyway...")
             
+            # Save HTML
+            self._save_html(response.text, "tod_page")
+            
             # Look for any state/configuration
             page_data = {
                 'cookies': dict(response.cookies),
@@ -405,6 +399,9 @@ class TODOTPSender:
             if response.status_code != 200:
                 raise Exception(f"Failed to initialize session: HTTP {response.status_code}")
             
+            # Save HTML for debugging
+            self._save_html(response.text, "init_session")
+            
             # Parse page
             page_data = self._parse_b2c_page(response.text, response.url)
             
@@ -442,9 +439,8 @@ class TODOTPSender:
         """Step 2: Solve reCAPTCHA Enterprise via CapSolver with proxy"""
         ColorPrint.step("Solving reCAPTCHA via CapSolver...")
         
-        # Show progress indicator
-        if not self.debug:
-            print(f"{Fore.CYAN}⏳ Solving captcha (this may take 20-45 seconds)...{Style.RESET_ALL}")
+        # Show progress indicator for Termux
+        print(f"{Fore.CYAN}⏳ Solving captcha (this may take 20-45 seconds)...{Style.RESET_ALL}")
         
         # Create task with proxy (REQUIRED for Enterprise)
         task_data = {
@@ -486,14 +482,12 @@ class TODOTPSender:
             # Wait for solution with progress
             spinner = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
             max_attempts = 30
-            
             for attempt in range(max_attempts):
                 time.sleep(2)
                 
-                # Show spinner only if not in debug mode
-                if not self.debug:
-                    spin_idx = attempt % len(spinner)
-                    print(f"\r{Fore.CYAN}⏳ {spinner[spin_idx]} Solving captcha... {attempt * 2}s elapsed{Style.RESET_ALL}", end='', flush=True)
+                # Show spinner
+                spin_idx = attempt % len(spinner)
+                print(f"\r{Fore.CYAN}⏳ {spinner[spin_idx]} Solving captcha... {attempt * 2}s elapsed{Style.RESET_ALL}", end='', flush=True)
                 
                 result_response = requests.post(
                     "https://api.capsolver.com/getTaskResult",
@@ -511,8 +505,7 @@ class TODOTPSender:
                 result = result_response.json()
                 
                 if result.get('status') == 'ready':
-                    if not self.debug:
-                        print()  # New line after spinner
+                    print()  # New line after spinner
                     token = result.get('solution', {}).get('gRecaptchaResponse')
                     if token:
                         ColorPrint.success(f"Captcha solved successfully!")
@@ -523,12 +516,10 @@ class TODOTPSender:
                         raise Exception("Token not found in solution")
                 
                 elif result.get('status') == 'failed':
-                    if not self.debug:
-                        print()  # New line after spinner
+                    print()  # New line after spinner
                     raise Exception(f"Captcha solving failed: {result.get('errorDescription', 'Unknown error')}")
             
-            if not self.debug:
-                print()  # New line after spinner
+            print()  # New line after spinner
             raise Exception("Timeout waiting for captcha solution (30 attempts)")
             
         except requests.exceptions.RequestException as e:
@@ -642,6 +633,7 @@ class TODOTPSender:
                 
         except json.JSONDecodeError as e:
             ColorPrint.debug(f"JSON parse error: {e}")
+            self._save_html(response.text, "submit_form_html")
             raise Exception(f"Unexpected response format: {response.text[:200]}")
         except requests.exceptions.RequestException as e:
             ColorPrint.error(f"Request failed: {e}")
@@ -701,6 +693,9 @@ class TODOTPSender:
             
             if response.status_code != 200:
                 raise Exception(f"Confirmation failed: HTTP {response.status_code} - {response.text}")
+            
+            # Save HTML for debugging
+            self._save_html(response.text, "confirm_page")
             
             # Check if response contains OTP elements
             if 'SendCode' in response.text or 'SA_FIELDS' in response.text:
@@ -858,25 +853,27 @@ class TODOTPSender:
                 raise Exception(f"OTP send failed: {first_result}")
                 
         except json.JSONDecodeError:
+            self._save_html(response.text, "send_otp_html")
             raise Exception(f"Unexpected response format: {response.text[:200]}")
         except requests.exceptions.RequestException as e:
             ColorPrint.error(f"Request failed: {e}")
             raise
     
-    def send_otp(self, phone: str) -> Dict:
+    def send_otp(self, phone: str, name: str = "User") -> Dict:
         """Complete flow to send OTP"""
+        ColorPrint.header("📱 Starting OTP Send Process")
+        ColorPrint.info(f"Phone: {phone}")
+        ColorPrint.info(f"Name: {name}")
+        print()
+        
         try:
-            # Generate random name
-            name = generate_random_name()
-            if self.debug:
-                ColorPrint.debug(f"Generated name: {name}")
-            
             # Step 0: Load TOD page first
             ColorPrint.step("Loading TOD onboarding page...")
             tod_url = f"{self.tod_base}/en/new-onboarding-v2"
             response = self.session.get(tod_url, timeout=30)
             if response.status_code == 200:
                 ColorPrint.success("TOD page loaded")
+                self._save_html(response.text, "tod_page")
             else:
                 ColorPrint.info(f"TOD page returned {response.status_code}, continuing anyway...")
             
@@ -911,7 +908,6 @@ class TODOTPSender:
             return {
                 'success': True,
                 'phone': phone,
-                'name': name,
                 'csrf_token': new_csrf,
                 'tx': tx,
                 'otp_result': otp_result,
@@ -924,134 +920,53 @@ class TODOTPSender:
             
             if self.debug:
                 ColorPrint.debug(f"Exception type: {type(e).__name__}")
+                import traceback
                 traceback.print_exc()
             
             return {
                 'success': False,
-                'phone': phone,
                 'error': str(e),
                 'captcha_tokens_used': self.captcha_tokens_used
             }
 
-def load_numbers_from_file(filepath: str) -> list:
-    """Load phone numbers from a text file"""
-    numbers = []
-    try:
-        with open(filepath, 'r') as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith('#'):
-                    line = line.replace(' ', '').replace('\t', '')
-                    if line:
-                        numbers.append(line)
-    except FileNotFoundError:
-        print(f"{Fore.RED}✗ File not found: {filepath}{Fore.RESET}")
-        return []
-    except Exception as e:
-        print(f"{Fore.RED}✗ Error reading file: {e}{Fore.RESET}")
-        return []
-    
-    return numbers
-
 def main():
-    """Main entry point with batch processing"""
+    """Main entry point"""
     print(f"{Fore.CYAN}{Style.BRIGHT}")
     print("╔══════════════════════════════════════════════════╗")
-    print("║        TOD OTP Sender - Batch Mode              ║")
-    print("║        Termux Edition                           ║")
+    print("║        TOD OTP Sender - Termux v1.1             ║")
+    print("║        Built with CapSolver + Proxy Support     ║")
     print("╚══════════════════════════════════════════════════╝")
     print(Style.RESET_ALL)
     
-    if DEBUG:
-        print(f"{Fore.YELLOW}⚠️ Debug mode is ENABLED - showing full debug output{Fore.RESET}")
-        print(f"{Fore.YELLOW}📝 Log file: {LOG_FILE}{Fore.RESET}")
+    # Get input
+    phone = input(f"{Fore.YELLOW}Enter phone number (e.g., +218913130057): {Style.RESET_ALL}").strip()
+    if not phone:
+        print(f"{Fore.RED}Phone number required!{Style.RESET_ALL}")
+        return
+    
+    # Add + if missing
+    if not phone.startswith('+'):
+        phone = '+' + phone
+    
+    name = input(f"{Fore.YELLOW}Enter display name (optional, default: User): {Style.RESET_ALL}").strip()
+    if not name:
+        name = "User"
+    
+    # Create sender
+    sender = TODOTPSender(debug=True)
+    
+    # Send OTP
+    result = sender.send_otp(phone, name)
+    
+    if result['success']:
+        print(f"\n{Fore.GREEN}✓ OTP sent successfully!{Style.RESET_ALL}")
+        if result.get('captcha_tokens_used'):
+            print(f"{Fore.CYAN}Used {len(result['captcha_tokens_used'])} captcha token(s){Style.RESET_ALL}")
     else:
-        print(f"{Fore.GREEN}✓ Debug mode is DISABLED - showing minimal output{Fore.RESET}")
+        print(f"\n{Fore.RED}✗ Failed to send OTP{Style.RESET_ALL}")
+        print(f"{Fore.RED}Error: {result.get('error', 'Unknown error')}{Style.RESET_ALL}")
     
-    print()
-    
-    # Get file path
-    filepath = input(f"{Fore.YELLOW}Enter path to numbers.txt: {Fore.RESET}").strip()
-    
-    if not filepath:
-        print(f"{Fore.RED}✗ File path required!{Fore.RESET}")
-        return
-    
-    # Expand ~ to home directory
-    if filepath.startswith('~'):
-        filepath = os.path.expanduser(filepath)
-    
-    # Load numbers
-    numbers = load_numbers_from_file(filepath)
-    
-    if not numbers:
-        print(f"{Fore.RED}✗ No valid numbers found in file{Fore.RESET}")
-        return
-    
-    print(f"{Fore.GREEN}✓ Loaded {len(numbers)} numbers from {filepath}{Fore.RESET}")
-    print(f"{Fore.YELLOW}Starting batch processing...{Fore.RESET}\n")
-    
-    # Process numbers
-    sender = TODOTPSender(debug=DEBUG)
-    results = []
-    
-    for i, phone in enumerate(numbers, 1):
-        print(f"\n{Fore.CYAN}[{i}/{len(numbers)}] Processing: {phone}{Fore.RESET}")
-        print("-" * 40)
-        
-        result = sender.send_otp(phone)
-        
-        if result['success']:
-            print(f"{Fore.GREEN}✓ OTP sent to {phone} (Name: {result.get('name', 'Unknown')}){Fore.RESET}")
-            results.append({'phone': phone, 'status': 'SUCCESS', 'name': result.get('name')})
-        else:
-            print(f"{Fore.RED}✗ Failed to send OTP to {phone}: {result.get('error', 'Unknown error')}{Fore.RESET}")
-            results.append({'phone': phone, 'status': 'FAILED', 'error': result.get('error')})
-        
-        # Add delay between attempts
-        if i < len(numbers):
-            if DEBUG:
-                ColorPrint.debug(f"Waiting 3 seconds before next attempt...")
-            time.sleep(3)
-    
-    # Show summary
-    print(f"\n{Fore.CYAN}{'='*60}{Fore.RESET}")
-    print(f"{Fore.CYAN}{Style.BRIGHT}📊 Summary{Fore.RESET}")
-    print(f"{Fore.CYAN}{'='*60}{Fore.RESET}")
-    
-    successful = sum(1 for r in results if r['status'] == 'SUCCESS')
-    failed = sum(1 for r in results if r['status'] == 'FAILED')
-    
-    print(f"{Fore.GREEN}✓ Successful: {successful}{Fore.RESET}")
-    print(f"{Fore.RED}✗ Failed: {failed}{Fore.RESET}")
-    print(f"{Fore.YELLOW}Total: {len(results)}{Fore.RESET}")
-    
-    # Save results to file
-    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    result_file = f"otp_results_{timestamp}.txt"
-    
-    try:
-        with open(result_file, 'w') as f:
-            f.write("TOD OTP Results\n")
-            f.write("=" * 50 + "\n\n")
-            for r in results:
-                if r['status'] == 'SUCCESS':
-                    f.write(f"✓ {r['phone']} - SUCCESS (Name: {r.get('name', 'Unknown')})\n")
-                else:
-                    f.write(f"✗ {r['phone']} - FAILED: {r.get('error', 'Unknown')}\n")
-        
-        print(f"\n{Fore.YELLOW}📝 Results saved to: {result_file}{Fore.RESET}")
-    except:
-        pass
+    print(f"\n{Fore.YELLOW}Check ~/tod_debug.log for detailed logs{Style.RESET_ALL}")
 
 if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        print(f"\n{Fore.YELLOW}⚠️ Interrupted by user{Fore.RESET}")
-        sys.exit(0)
-    except Exception as e:
-        print(f"\n{Fore.RED}✗ Unexpected error: {e}{Fore.RESET}")
-        if DEBUG:
-            traceback.print_exc()
-        sys.exit(1)
+    main()
