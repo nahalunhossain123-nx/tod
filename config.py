@@ -20,4 +20,4 @@ RECAPTCHA_SITE_KEY = "6Ld1iIYsAAAAAGwY1m-NC_i8d6RF8G2d1f6bPRaL"
 ANDROID_USER_AGENT = "Mozilla/5.0 (Linux; Android 13; SM-G998B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36"
 
 # Debug Settings
-DEBUG = False  # Set to True to show debug information, False to hide all debug output
+DEBUG = True  # Set to True to show full debug information like PC version
